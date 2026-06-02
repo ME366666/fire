@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>WebGL Flame Alchemist - Phase 1 (Perfect Vertical Fire)</title>
+    <style>
+        body { margin: 0; padding: 0; overflow: hidden; background: #000; font-family: sans-serif; user-select: none; }
+        canvas { display: block; width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 2; }
+        #video { display: none; }
+        
+        #error-log { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(150,0,0,0.9); color: #fff; padding: 20px; z-index: 9999; display: none; white-space: pre-wrap; font-family: monospace; font-size: 14px;}
+        #loading { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #00ffff; font-size: 20px; font-weight: bold; z-index: 5; text-shadow: 0 0 10px #00ffff; letter-spacing: 2px; pointer-events: none; }
+        
+        .ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none; }
+        .top-right { position: absolute; top: 20px; right: 20px; pointer-events: auto; }
+        
+        button { 
+            background: rgba(0,0,0,0.6); border: 1px solid rgba(0,255,255,0.4); color: #00ffff; 
+            padding: 10px 20px; border-radius: 8px; font-weight: bold; cursor: pointer; text-transform: uppercase;
+            box-shadow: 0 0 10px rgba(0,255,255,0.2); transition: 0.3s;
+        }
+        button:hover { background: rgba(0,255,255,0.2); box-shadow: 0 0 20px rgba(0,255,255,0.6); }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+    <video id="video" autoplay playsinline></video>
+    <canvas id="glcanvas"></canvas>
+    <audio id="fire-audio" src="火焰燃烧声.mp3" loop preload="auto"></audio>
+    
+    <div id="error-log"></div>
+    <div id="loading">正在凝聚天地灵气...</div>
+
+    <div class="ui-layer">
+        <div class="top-right">
+            <button id="btn-cam">Flip Cam</button>
+        </div>
+    </div>
+    
+<script>
+function showError(msg) {
+    const el = document.getElementById('error-log');
+    el.style.display = 'block';
+    el.textContent += msg + '\n\n';
+    console.error(msg);
+}
+
+// ==========================================
+// 1. 音频静默解锁
+// ==========================================
+const fireAudio = document.getElementById('fire-audio');
+fireAudio.volume = 0; 
+let audioUnlocked = false; let targetVolume = 0.0;
+
+const silentUnlock = () => {
+    if (!audioUnlocked) {
+        fireAudio.play().then(() => { audioUnlocked = true; }).catch(()=>{});
+    }
+    document.removeEventListener('click', silentUnlock);
+    document.removeEventListener('touchstart', silentUnlock);
+};
+document.addEventListener('click', silentUnlock);
+document.addEventListener('touchstart', silentUnlock);
+
+// ==========================================
+// 2. WebGL 核心：笔直向上的纯净火焰引擎
+// ==========================================
+const canvas = document.getElementById('glcanvas');
+const gl = canvas.getContext('webgl');
+if (!gl) showError("WebGL not supported.");
+
+const vertices = new Float32Array([-1.0, -1.0,  3.0, -1.0,  -1.0, 3.0]);
+const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+
+const vertShaderSource = `
+    attribute vec2 position; varying vec2 vUv; 
+    void main() { vUv = position * 0.5 + 0.5; gl_Position = vec4(position, 0.0, 1.0); }
+`;
+
+const fragShaderSource = `
+    precision highp float;
+    varying vec2 vUv;
+    
+    uniform sampler2D u_cam;
+    uniform float u_time;
+    uniform float u_aspect;
+    uniform float u_mirror;
+
+    uniform vec2 u_blue_pos; uniform float u_blue_act;
+    uniform vec2 u_purple_pos; uniform float u_purple_act;
+
+    uniform vec3 u_left_hand[21]; uniform vec3 u_right_hand[21];
+
+    // ==========================================
+    // 基础噪声与随机函数
+    // ==========================================
+    vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+    vec4 mod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+    vec4 permute(vec4 x) { return mod289(((x*34.0)+1.0)*x); }
+    vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+
+    float snoise(vec3 v) { 
+        const vec2  C = vec2(1.0/6.0, 1.0/3.0); const vec4  D = vec4(0.0, 0.5, 1.0, 2.0);
+        vec3 i  = floor(v + dot(v, C.yyy) ); vec3 x0 = v - i + dot(i, C.xxx) ;
+        vec3 g = step(x0.yzx, x0.xyz); vec3 l = 1.0 - g;
+        vec3 i1 = min( g.xyz, l.zxy ); vec3 i2 = max( g.xyz, l.zxy );
+        vec3 x1 = x0 - i1 + C.xxx; vec3 x2 = x0 - i2 + C.yyy; vec3 x3 = x0 - D.yyy;
+        i = mod289(i); 
+        vec4 p = permute( permute( permute( i.z + vec4(0.0, i1.z, i2.z, 1.0 )) + i.y + vec4(0.0, i1.y, i2.y, 1.0 )) + i.x + vec4(0.0, i1.x, i2.x, 1.0 ));
+        float n_ = 0.142857142857; vec3  ns = n_ * D.wyz - D.xzx;
+        vec4 j = p - 49.0 * floor(p * ns.z * ns.z); vec4 x_ = floor(j * ns.z); vec4 y_ = floor(j - 7.0 * x_ );
+        vec4 x = x_ *ns.x + ns.yyyy; vec4 y = y_ *ns.x + ns.yyyy; vec4 h = 1.0 - abs(x) - abs(y);
+        vec4 b0 = vec4( x.xy, y.xy ); vec4 b1 = vec4( x.zw, y.zw );
+        vec4 s0 = floor(b0)*2.0 + 1.0; vec4 s1 = floor(b1)*2.0 + 1.0; vec4 sh = -step(h, vec4(0.0));
+        vec4 a0 = b0.xzyw + s0.xzyw*sh.xxyy ; vec4 a1 = b1.xzyw + s1.xzyw*sh.zzww ;
+        vec3 p0 = vec3(a0.xy,h.x); vec3 p1 = vec3(a0.zw,h.y); vec3 p2 = vec3(a1.xy,h.z); vec3 p3 = vec3(a1.zw,h.w);
+        vec4 norm = taylorInvSqrt(vec4(dot(p0,p0), dot(p1,p1), dot(p2, p2), dot(p3,p3)));
+        p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
+        vec4 m = max(0.6 - vec4(dot(x0,x0), dot(x1,x1), dot(x2,x2), dot(x3,x3)), 0.0);
+        m = m * m; return 42.0 * dot( m*m, vec4( dot(p0,x0), dot(p1,x1), dot(p2,x2), dot(p3,x3) ) );
+    }
+
+    float fbm3d(vec3 x) {
+        float v = 0.0; float a = 0.5;
+        for (int i = 0; i < 4; ++i) { 
+            v += a * snoise(x); 
+            x = x * 2.0; 
+            a *= 0.5; 
+        }
+        return v;
+    }
+    
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+
+    // ==========================================
+    // 手指 3D 遮挡
+    // ==========================================
+    float checkBone(vec2 uv, vec3 pA, vec3 pB, vec2 aspect) {
+        float avgZ = (pA.z + pB.z) * 0.5;
+        float zMask = smoothstep(0.0, -0.04, avgZ); 
+        if (zMask < 0.01) return 0.0; 
+        
+        vec2 pa = (uv - pA.xy) * aspect; vec2 ba = (pB.xy - pA.xy) * aspect;
+        float h = clamp(dot(pa, ba) / (dot(ba, ba) + 1e-6), 0.0, 1.0);
+        float dist = length(pa - ba * h);
+        
+        return smoothstep(0.035, 0.015, dist) * zMask;
+    }
+
+    float getHandMask(vec2 uv, vec3 hand[21]) {
+        if (hand[0].x == 0.0 && hand[0].y == 0.0) return 0.0; 
+        vec2 aspect = vec2(u_aspect, 1.0); float m = 0.0;
+        m = max(m, checkBone(uv, hand[2], hand[3], aspect)); m = max(m, checkBone(uv, hand[3], hand[4], aspect));
+        m = max(m, checkBone(uv, hand[5], hand[6], aspect)); m = max(m, checkBone(uv, hand[6], hand[7], aspect)); m = max(m, checkBone(uv, hand[7], hand[8], aspect));
+        m = max(m, checkBone(uv, hand[9], hand[10], aspect)); m = max(m, checkBone(uv, hand[10], hand[11], aspect)); m = max(m, checkBone(uv, hand[11], hand[12], aspect));
+        m = max(m, checkBone(uv, hand[13], hand[14], aspect)); m = max(m, checkBone(uv, hand[14], hand[15], aspect)); m = max(m, checkBone(uv, hand[15], hand[16], aspect));
+        m = max(m, checkBone(uv, hand[17], hand[18], aspect)); m = max(m, checkBone(uv, hand[18], hand[19], aspect)); m = max(m, checkBone(uv, hand[19], hand[20], aspect));
+        return m;
+    }
+
+    // ==========================================
+    // 笔直向上、无白线、完美悬浮的火焰核心
+    // ==========================================
+    vec4 getFire(vec2 uv, vec2 center, float act, vec3 coreCol, vec3 midCol, vec3 edgeCol) {
+        if (act < 0.01) return vec4(0.0);
+        
+        vec2 p = uv - center; 
+        p.x *= u_aspect; 
+        p /= (act * 0.9 + 0.001); 
+        
+        // 【关键修复 1】：大幅上移，彻底悬浮于掌心上方
+        p.y -= 0.35; 
+
+        // 【关键修复 2】：使用绝对的 Y 轴透明度剪裁
+        // 斩断 p.y < -0.1 (下方穿模) 和 p.y > 1.2 (上方白线和方形边界)
+        float absoluteFade = smoothstep(-0.15, 0.0, p.y) * smoothstep(1.2, 0.7, p.y);
+        if (absoluteFade <= 0.001) return vec4(0.0);
+
+        // 轻微的左右正弦摇曳，赋予火焰动态生命力，但不会产生斜向风
+        p.x += sin(u_time * 4.0 + p.y * 3.0) * max(0.0, p.y) * 0.05;
+
+        // 计算水滴状倒锥形距离场，顶部收束变尖
+        float width = 0.22 - max(0.0, p.y) * 0.16; 
+        width = max(0.01, width);
+        float dist = abs(p.x) - width;
+        
+        // 纯净的向上的风动力噪声
+        vec3 noiseCoord = vec3(p.x * 7.0, p.y * 6.0 - u_time * 7.0, u_time * 1.5);
+        float noiseVal = fbm3d(noiseCoord);
+        
+        // 距离衰减 - 噪声撕裂 - 自然高度消散
+        float density = -dist * 6.0 - noiseVal * (0.4 + max(0.0, p.y) * 2.0) - p.y * 1.0;
+        // 严格乘以 absoluteFade，这是消除长方形和白线的关键！
+        density = max(0.0, density) * absoluteFade; 
+
+        // 飞散火星 (Sparks)
+        vec2 sparkUv = p;
+        sparkUv.y -= u_time * 1.5; 
+        float sparkMask = step(0.98, hash(floor(sparkUv * 20.0))); 
+        float sparkShape = max(0.0, 1.0 - length(fract(sparkUv * 20.0) - 0.5) * 4.0);
+        float sparkEnvelope = smoothstep(0.25, 0.0, abs(p.x) - 0.05 + p.y * 0.1);
+        float spark = sparkMask * sparkShape * sparkEnvelope * smoothstep(0.2, 0.6, p.y) * absoluteFade;
+
+        // 色彩映射 (黑体辐射渐变)
+        vec3 col = mix(vec3(0.0), edgeCol, smoothstep(0.0, 0.2, density));
+        col = mix(col, midCol, smoothstep(0.2, 0.5, density));
+        col = mix(col, coreCol, smoothstep(0.5, 0.8, density));
+        col += vec3(1.0) * smoothstep(0.8, 1.0, density); 
+        col += coreCol * spark * 3.0; // 高亮火星
+
+        // 柔和辉光
+        float glowDist = abs(p.x) - (0.2 - max(0.0, p.y)*0.1);
+        float glow = smoothstep(0.1, -0.1, glowDist) * 0.5 * absoluteFade * (1.0 - noiseVal * 0.3);
+
+        float alpha = smoothstep(0.0, 0.1, density) + spark;
+        vec3 finalCol = col * alpha + midCol * glow;
+        
+        return vec4(finalCol * act, clamp(alpha + glow, 0.0, 1.0) * act * absoluteFade);
+    }
+
+    void main() {
+        vec2 camUv = vec2(mix(vUv.x, 1.0 - vUv.x, u_mirror), vUv.y);
+
+        vec4 blueFire = getFire(vUv, u_blue_pos, u_blue_act, vec3(0.8, 0.95, 1.0), vec3(0.0, 0.6, 1.0), vec3(0.0, 0.1, 0.8));
+        vec4 purpleFire = getFire(vUv, u_purple_pos, u_purple_act, vec3(1.0, 0.9, 1.0), vec3(0.8, 0.2, 1.0), vec3(0.3, 0.0, 0.8));
+
+        // 3D 手指遮挡
+        float lMask = getHandMask(vUv, u_left_hand) * u_blue_act;
+        float rMask = getHandMask(vUv, u_right_hand) * u_purple_act;
+        
+        blueFire.rgb *= mix(1.0, 0.1, lMask); blueFire.a *= mix(1.0, 0.0, lMask);
+        purpleFire.rgb *= mix(1.0, 0.1, rMask); purpleFire.a *= mix(1.0, 0.0, rMask);
+
+        // 【致命修复处】：将传递给 fbm3d 的 vec3 正确拼接，解决了上一版黑屏和画面不出的错误！
+        float heat = max(blueFire.a, purpleFire.a);
+        vec2 distort = vec2(fbm3d(vec3(vUv * 15.0, u_time)), fbm3d(vec3(vUv * 15.0, u_time + 10.0))) * heat * 0.03;
+        
+        vec3 bg = texture2D(u_cam, clamp(camUv + distort, 0.0, 1.0)).rgb;
+        gl_FragColor = vec4(bg + blueFire.rgb + purpleFire.rgb, 1.0);
+    }
+`;
+
+function createProgram(vs, fs) {
+    const vShader = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vShader, vs); gl.compileShader(vShader);
+    const fShader = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fShader, fs); gl.compileShader(fShader);
+    const prog = gl.createProgram(); gl.attachShader(prog, vShader); gl.attachShader(prog, fShader); gl.linkProgram(prog); 
+    
+    // 如果编译失败，直接显示在屏幕上
+    if(!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        showError("Shader Error:\n" + gl.getShaderInfoLog(fShader) + "\n" + gl.getProgramInfoLog(prog));
+    }
+    return prog;
+}
+const renderProg = createProgram(vertShaderSource, fragShaderSource);
+
+const posLoc = gl.getAttribLocation(renderProg, "position");
+const loc_cam = gl.getUniformLocation(renderProg, "u_cam");
+const loc_time = gl.getUniformLocation(renderProg, "u_time");
+const loc_aspect = gl.getUniformLocation(renderProg, "u_aspect");
+const loc_mirror = gl.getUniformLocation(renderProg, "u_mirror");
+const loc_blue_pos = gl.getUniformLocation(renderProg, "u_blue_pos");
+const loc_blue_act = gl.getUniformLocation(renderProg, "u_blue_act");
+const loc_purple_pos = gl.getUniformLocation(renderProg, "u_purple_pos");
+const loc_purple_act = gl.getUniformLocation(renderProg, "u_purple_act");
+const loc_left_hand = gl.getUniformLocation(renderProg, "u_left_hand");
+const loc_right_hand = gl.getUniformLocation(renderProg, "u_right_hand");
+
+const camTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, camTex);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); 
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); 
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+
+function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+window.addEventListener('resize', resize); resize();
+
+// ==========================================
+// 3. MediaPipe 手势追踪
+// ==========================================
+let useFrontCam = true;
+document.getElementById('btn-cam').onclick = () => { useFrontCam = !useFrontCam; startCamera(); };
+
+const video = document.getElementById('video'); 
+let currentStream = null;
+
+let targetBluePos = {x:0.5, y:0.5}; let currBluePos = {x:0.5, y:0.5};
+let targetBlueAct = 0.0;            let currBlueAct = 0.0;
+let targetPurplePos = {x:0.5, y:0.5}; let currPurplePos = {x:0.5, y:0.5};
+let targetPurpleAct = 0.0;            let currPurpleAct = 0.0;
+
+const leftHandData = new Float32Array(63);
+const rightHandData = new Float32Array(63);
+
+async function startCamera() {
+    if (currentStream) currentStream.getTracks().forEach(t => t.stop());
+    try { 
+        currentStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: useFrontCam ? "user" : "environment", width: { ideal: 1280 }, height: { ideal: 720 } } }); 
+        video.srcObject = currentStream; 
+    } catch (e) { showError("Camera Error: " + e.message); }
+}
+
+const hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/${file}` });
+hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+
+hands.onResults((results) => {
+    document.getElementById('loading').style.display = 'none';
+    
+    let blueFound = false; let purpleFound = false;
+    leftHandData.fill(0); rightHandData.fill(0);
+
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        results.multiHandLandmarks.forEach((landmarks, index) => {
+            const label = results.multiHandedness[index].label; 
+            
+            // 掌心中心点
+            let cxRaw = (landmarks[0].x + landmarks[9].x) * 0.5;
+            let cyRaw = (landmarks[0].y + landmarks[9].y) * 0.5;
+            let cx = useFrontCam ? 1.0 - cxRaw : cxRaw;
+            let cy = 1.0 - cyRaw; 
+            
+            let targetArr = (label === 'Left') ? leftHandData : rightHandData;
+            for(let i=0; i<21; i++) {
+                targetArr[i*3 + 0] = useFrontCam ? 1.0 - landmarks[i].x : landmarks[i].x;
+                targetArr[i*3 + 1] = 1.0 - landmarks[i].y;
+                targetArr[i*3 + 2] = landmarks[i].z; 
+            }
+
+            // 托举状态判定
+            let openCount = 0;
+            [8,12,16,20].forEach((tip, i) => {
+                let mcp = [5,9,13,17][i];
+                let distTip = Math.hypot(landmarks[tip].x-landmarks[0].x, landmarks[tip].y-landmarks[0].y);
+                let distMcp = Math.hypot(landmarks[mcp].x-landmarks[0].x, landmarks[mcp].y-landmarks[0].y);
+                if (distTip > distMcp) openCount++;
+            });
+
+            if (openCount >= 3) {
+                if (label === 'Left') { targetBluePos = {x: cx, y: cy}; targetBlueAct = 1.0; blueFound = true; } 
+                else { targetPurplePos = {x: cx, y: cy}; targetPurpleAct = 1.0; purpleFound = true; }
+            }
+        });
+    }
+    
+    if(!blueFound) targetBlueAct = 0.0;
+    if(!purpleFound) targetPurpleAct = 0.0;
+});
+
+async function detectFrame() { 
+    if (video.readyState >= 2) await hands.send({ image: video }); 
+    requestAnimationFrame(detectFrame); 
+}
+startCamera().then(() => { 
+    if(video.readyState >= 2) detectFrame(); else video.onloadeddata = () => detectFrame(); 
+});
+
+// ==========================================
+// 4. 渲染循环
+// ==========================================
+let startTime = Date.now();
+
+function render() {
+    currBlueAct += (targetBlueAct - currBlueAct) * 0.15;
+    currBluePos.x += (targetBluePos.x - currBluePos.x) * 0.3;
+    currBluePos.y += (targetBluePos.y - currBluePos.y) * 0.3;
+
+    currPurpleAct += (targetPurpleAct - currPurpleAct) * 0.15;
+    currPurplePos.x += (targetPurplePos.x - currPurplePos.x) * 0.3;
+    currPurplePos.y += (targetPurplePos.y - currPurplePos.y) * 0.3;
+
+    if (audioUnlocked) {
+        targetVolume = Math.max(currBlueAct, currPurpleAct) * 0.8;
+        fireAudio.volume += (targetVolume - fireAudio.volume) * 0.1;
+    }
+
+    if (video.readyState >= 2) {
+        gl.bindTexture(gl.TEXTURE_2D, camTex); 
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    }
+
+    gl.viewport(0, 0, canvas.width, canvas.height); 
+    gl.useProgram(renderProg);
+    
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo); 
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0); 
+    gl.enableVertexAttribArray(posLoc);
+
+    gl.activeTexture(gl.TEXTURE0); 
+    gl.bindTexture(gl.TEXTURE_2D, camTex); 
+    gl.uniform1i(loc_cam, 0);
+    
+    gl.uniform1f(loc_time, (Date.now() - startTime) * 0.001);
+    gl.uniform1f(loc_aspect, canvas.width / canvas.height);
+    gl.uniform1f(loc_mirror, useFrontCam ? 1.0 : 0.0);
+
+    gl.uniform2f(loc_blue_pos, currBluePos.x, currBluePos.y); 
+    gl.uniform1f(loc_blue_act, currBlueAct);
+    
+    gl.uniform2f(loc_purple_pos, currPurplePos.x, currPurplePos.y); 
+    gl.uniform1f(loc_purple_act, currPurpleAct);
+
+    gl.uniform3fv(loc_left_hand, leftHandData);
+    gl.uniform3fv(loc_right_hand, rightHandData);
+
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    
+    requestAnimationFrame(render);
+}
+
+render();
+</script>
+</body>
+</html>
