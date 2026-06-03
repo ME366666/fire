@@ -235,7 +235,7 @@ const fragShaderSource = `
 
         // --- 融合色彩变异逻辑 ---
         // 当 u_fusion_ratio 为 0 时是纯蓝火；为 1 时体积暴涨，外缘蓝、焰心紫！
-        float bScale = mix(1.0, 1.6, u_fusion_ratio); 
+        float bScale = mix(1.0, 1.2, u_fusion_ratio); 
         
         vec3 bEdge = mix(vec3(0.0, 0.1, 0.8), vec3(0.0, 0.1, 0.8), u_fusion_ratio); 
         vec3 bMid  = mix(vec3(0.0, 0.6, 1.0), vec3(0.6, 0.1, 1.0), u_fusion_ratio); 
