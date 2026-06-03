@@ -420,7 +420,7 @@ function render() {
         // 触发对冲判定：双手张开，且距离极度靠近 (< 0.35)
         if (isBlueOpen && isPurpleOpen) {
             let dist = Math.hypot(rawBluePos.x - rawPurplePos.x, rawBluePos.y - rawPurplePos.y);
-            if (dist < 0.35) {
+            if (dist < 0.15) {
                 fusionState = 1; // 进入对冲状态
             }
         }
