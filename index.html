@@ -43,6 +43,7 @@
     <div class="ui-layer">
         <div class="top-right">
             <button id="btn-cam">Flip Cam</button>
+            <button id="btn-hide-ui" style="margin-left:8px;">Hide UI</button>
         </div>
         <div id="hint">🔥 左手蓝火，右手紫火。<br>将双手互相靠近，触发火莲融合！</div>
     </div>
@@ -71,6 +72,18 @@ const silentUnlock = () => {
 };
 document.addEventListener('click', silentUnlock);
 document.addEventListener('touchstart', silentUnlock);
+
+// ==========================================
+// UI 隐藏/显示
+// ==========================================
+document.getElementById('btn-hide-ui').onclick = () => {
+    document.querySelector('.ui-layer').style.display = 'none';
+};
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'a' || e.key === 'A') {
+        document.querySelector('.ui-layer').style.display = '';
+    }
+});
 
 // ==========================================
 // 2. WebGL 核心：变异火焰融合引擎
